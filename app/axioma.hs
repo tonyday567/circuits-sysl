@@ -1,7 +1,7 @@
 -- | SysL oracle suite: polynomial encoding and @These@ boundaries.
 module Main where
 
-import Circuit.Machine (scan)
+import Circuit.Channel (scanM)
 import Circuit.Syntax (eval)
 import Circuit.SysL
 import Data.These (These (..))
@@ -176,8 +176,8 @@ s10DirectAgreesWithProcess :: Bool
 s10DirectAgreesWithProcess =
   let term = Embed (Lit VUnit)
       direct = evalTerm term []
-      processValue = case scan (evalProcess term) [[]] of
-        [v] -> v
+      processValue = case scanM [] (evalProcess term) [[]] of
+        [_, v] -> v
         _ -> error "S10: process produced unexpected output count"
    in case direct of
         That VUnit ->
