@@ -13,12 +13,12 @@ A system language interpreter using traced monoidal evaluation.
 
 The `poly-redo` branch re-implements the interpreter as a `circuits` client:
 
-- SysL types are promoted to `Circuit.Poly` polynomials via the type family
-  `SysLTy`.
+- SysL types are closed under `Domain`; the `PolyVal` oracle round-trips
+  `Val` against SysL's own value grammar `SysLVal` (unit, pair, zero, sum).
 - Covariable boundaries use `Data.These` from `Circuit.Channel`.
 - The traced compilation target is `Loop These (->)`.
 - A streaming `Circuit.Process` interpreter is provided.
-- `Then` is expressed as a polynomial lens via `Circuit.Poly.lens`.
+- `Then` is expressed as a pair lens via `Circuit.Poly.lens`.
 
 ## Building
 

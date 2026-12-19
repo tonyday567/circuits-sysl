@@ -28,7 +28,6 @@
 module Circuit.SysL
   ( -- * Types
     Ty (..),
-    SysLTy,
     Domain,
 
     -- * Values and boundaries
@@ -76,14 +75,7 @@ where
 
 import Circuit.Channel (Channel (..), Moore)
 import Circuit.Net (SMC)
-import Circuit.Poly
-  ( Eval (..),
-    Mono,
-    Morphism (..),
-    Poly (..),
-    applyLens,
-    lens,
-  )
+import Circuit.Poly (Lens, applyLens, lens)
 import Circuit.Syntax (Syntax (Lift), eval)
 import Data.Kind (Type)
 import Data.These (These (..))
@@ -105,19 +97,12 @@ data Ty
   | Then Ty Ty
   deriving (Show, Eq)
 
--- | Promoted polynomial encoding of a SysL type.
+-- | Promoted closed type interpretation of a SysL type.
 --
--- 'Hom', 'Then' and the graded variant are represented as monomial
--- lenses / dependent optics, which is the natural polynomial reading of
--- functions with a backward map.
-type family SysLTy (t :: Ty) :: Poly where
-  SysLTy 'One = 'Konst ()
-  SysLTy ('Times a b) = 'Prod (SysLTy a) (SysLTy b)
-  SysLTy 'Zero = 'Konst Void
-  SysLTy ('Plus a b) = 'Sum (SysLTy a) (SysLTy b)
-  SysLTy ('Hom a b) = Mono (Domain a) (Domain b)
-  SysLTy ('Then a b) = Mono (Domain a) (Domain b)
-  SysLTy ('GradedHom a bs) = GradedPoly a bs
+-- @Circuit.Poly@ now carries only monomial interfaces, so the choice,
+-- product and constant shapes live here in SysL's own closed domain rather
+-- than in the parked Poly grammar.  'Hom' and 'Then' are functions with a
+-- backward map; they read as monomial lenses through 'thenLens'.
 
 -- | Closed value domain for a SysL type.
 type family Domain (t :: Ty) :: Type where
@@ -133,11 +118,6 @@ type family Domain (t :: Ty) :: Type where
 type family GradedResult (bs :: [Ty]) :: Type where
   GradedResult '[] = Void
   GradedResult (b ': bs) = Either (Domain b) (GradedResult bs)
-
--- | Polynomial for a graded homomorphism: a sum of monomial lenses.
-type family GradedPoly (a :: Ty) (bs :: [Ty]) :: Poly where
-  GradedPoly _ '[] = 'Konst Void
-  GradedPoly a (b ': bs) = 'Sum (Mono (Domain a) (Domain b)) (GradedPoly a bs)
 
 -- ---------------------------------------------------------------------------
 -- Values and boundaries
@@ -230,32 +210,41 @@ data Coterm v
 -- Polynomial value view
 -- ---------------------------------------------------------------------------
 
--- | Convert between the runtime 'Val' representation and the polynomial
--- 'Eval' representation for a closed SysL type.
+-- | SysL's own closed value grammar, the polynomial-shape oracle for the
+-- types it can inspect: unit, pair, zero, and sum.
+data SysLVal (t :: Ty) (v :: Type) where
+  SOne :: SysLVal 'One v
+  STimes :: SysLVal a v -> SysLVal b v -> SysLVal ('Times a b) v
+  SZero :: Void -> SysLVal 'Zero v
+  SLeft :: SysLVal a v -> SysLVal ('Plus a b) v
+  SRight :: SysLVal b v -> SysLVal ('Plus a b) v
+
+-- | Convert between the runtime 'Val' representation and SysL's own value
+-- grammar for a closed SysL type.
 class PolyVal (t :: Ty) where
-  valToEval :: Val v -> Eval (SysLTy t) v
-  evalToVal :: Eval (SysLTy t) v -> Val v
+  valToEval :: Val v -> SysLVal t v
+  evalToVal :: SysLVal t v -> Val v
 
 instance PolyVal 'One where
-  valToEval VUnit = EK ()
+  valToEval VUnit = SOne
   valToEval v = error $ "valToEval One: " <> show' v
-  evalToVal (EK ()) = VUnit
+  evalToVal SOne = VUnit
 
 instance (PolyVal a, PolyVal b) => PolyVal ('Times a b) where
-  valToEval (VPair x y) = EP (valToEval @a x, valToEval @b y)
+  valToEval (VPair x y) = STimes (valToEval @a x) (valToEval @b y)
   valToEval v = error $ "valToEval Times: " <> show' v
-  evalToVal (EP (x, y)) = VPair (evalToVal @a x) (evalToVal @b y)
+  evalToVal (STimes x y) = VPair (evalToVal @a x) (evalToVal @b y)
 
 instance PolyVal 'Zero where
   valToEval v = error $ "valToEval Zero: " <> show' v
-  evalToVal (EK v) = absurd v
+  evalToVal (SZero v) = absurd v
 
 instance (PolyVal a, PolyVal b) => PolyVal ('Plus a b) where
-  valToEval (VLeft x) = ES (Left (valToEval @a x))
-  valToEval (VRight y) = ES (Right (valToEval @b y))
+  valToEval (VLeft x) = SLeft (valToEval @a x)
+  valToEval (VRight y) = SRight (valToEval @b y)
   valToEval v = error $ "valToEval Plus: " <> show' v
-  evalToVal (ES (Left x)) = VLeft (evalToVal @a x)
-  evalToVal (ES (Right y)) = VRight (evalToVal @b y)
+  evalToVal (SLeft x) = VLeft (evalToVal @a x)
+  evalToVal (SRight y) = VRight (evalToVal @b y)
 
 -- ---------------------------------------------------------------------------
 -- Direct evaluator with These boundaries
@@ -513,7 +502,7 @@ cotermToSMC (ThenCointro k1 k2) = Lift $ \(env, val) ->
 -- the focus value of the term.  Residual escape is a run-time error, which is
 -- the expected behaviour for a closed term consumed by a process.
 evalProcess :: Term v -> Moore (,) (Env v) (->) (Env v) (Val v)
-evalProcess t = Channel (\(_, env) -> env) (\env -> ((), extract env))
+evalProcess t = Channel snd (\env -> ((), extract env))
   where
     extract env =
       case evalTerm t env of
@@ -531,16 +520,16 @@ evalProcess t = Channel (\(_, env) -> env) (\env -> ((), extract env))
 thenLens ::
   (Val v -> Val v) ->
   (Val v -> Val v -> Val v) ->
-  Morphism (Mono (Val v) (Val v)) (Mono (Val v) (Val v))
-thenLens f g = lens f (\a db -> g a db)
+  Lens (Val v) (Val v) (Val v) (Val v)
+thenLens f g = lens f g
 
 -- | Apply a 'Then' lens to an input value, returning the forward output and
 -- the backward continuation.
 applyThen ::
-  Morphism (Mono (Val v) (Val v)) (Mono (Val v) (Val v)) ->
+  Lens (Val v) (Val v) (Val v) (Val v) ->
   Val v ->
   (Val v, Val v -> Val v)
-applyThen m a = applyLens m a
+applyThen = applyLens
 
 -- ---------------------------------------------------------------------------
 -- Regression tests
