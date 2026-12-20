@@ -16,7 +16,7 @@
 -- This module rebuilds the original hand-rolled @Loop (,) (->)@ interpreter
 -- as a @circuits@ client:
 --
--- * User-facing types are promoted to 'Circuit.Poly' polynomials via 'SysLTy'.
+-- * User-facing types are promoted to the closed 'Ty' domain via 'SysLTy'.
 -- * Command results are expressed with 'Data.These' boundaries, matching the
 --   inclusive tensor in "Circuit.Channel".
 -- * The syntactic target is the free SMC @SMC (->)@; boundaries use 'These'
@@ -73,9 +73,8 @@ module Circuit.SysL
   )
 where
 
-import Circuit.Channel (Channel (..), Moore)
+import Circuit.Channel (Channel (..), Lens, Moore, applyLens, lens)
 import Circuit.Net (SMC)
-import Circuit.Poly (Lens, applyLens, lens)
 import Circuit.Syntax (Syntax (Lift), eval)
 import Data.Kind (Type)
 import Data.These (These (..))
@@ -99,10 +98,9 @@ data Ty
 
 -- | Promoted closed type interpretation of a SysL type.
 --
--- @Circuit.Poly@ now carries only monomial interfaces, so the choice,
--- product and constant shapes live here in SysL's own closed domain rather
--- than in the parked Poly grammar.  'Hom' and 'Then' are functions with a
--- backward map; they read as monomial lenses through 'thenLens'.
+-- The choice, product and constant shapes live here in SysL's own closed
+-- domain.  'Hom' and 'Then' are functions with a backward map; they read as
+-- function-corner lenses through 'thenLens'.
 
 -- | Closed value domain for a SysL type.
 type family Domain (t :: Ty) :: Type where
@@ -515,18 +513,18 @@ evalProcess t = Channel snd (\env -> ((), extract env))
 
 -- | Build a 'Then'-style lens from explicit forward and backward maps.
 --
--- The forward map @a -> b@ and backward map @a -> b -> a@ form a dependent
--- lens @Mono a a -> Mono b b@ in 'Circuit.Poly'.
+-- The forward map @a -> b@ and backward map @a -> b -> a@ form a
+-- function-corner lens in "Circuit.Channel".
 thenLens ::
   (Val v -> Val v) ->
   (Val v -> Val v -> Val v) ->
-  Lens (Val v) (Val v) (Val v) (Val v)
+  Lens (Val v) (Val v) (->) (Val v) (Val v)
 thenLens f g = lens f g
 
 -- | Apply a 'Then' lens to an input value, returning the forward output and
 -- the backward continuation.
 applyThen ::
-  Lens (Val v) (Val v) (Val v) (Val v) ->
+  Lens (Val v) (Val v) (->) (Val v) (Val v) ->
   Val v ->
   (Val v, Val v -> Val v)
 applyThen = applyLens
