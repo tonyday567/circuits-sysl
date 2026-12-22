@@ -500,7 +500,7 @@ cotermToSMC (ThenCointro k1 k2) = Lift $ \(env, val) ->
 -- the focus value of the term.  Residual escape is a run-time error, which is
 -- the expected behaviour for a closed term consumed by a process.
 evalProcess :: Term v -> Moore (,) (Env v) (->) (Env v) (Val v)
-evalProcess t = Channel snd (\env -> ((), extract env))
+evalProcess t = Channel snd (\env -> (env, extract env))
   where
     extract env =
       case evalTerm t env of
